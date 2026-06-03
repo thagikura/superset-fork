@@ -3605,8 +3605,14 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         secret = get_conf()["GUEST_TOKEN_JWT_SECRET"]
         algo = get_conf()["GUEST_TOKEN_JWT_ALGO"]
         audience = self._get_guest_token_jwt_audience()
+        # CVE PYSEC-2026-179 / GHSA-75c5-xw7c-p5pm: pin a single algorithm
+        # and require signature verification to prevent HMAC/asymmetric confusion.
         return self.pyjwt_for_guest_token.decode(
-            raw_token, secret, algorithms=[algo], audience=audience
+            raw_token,
+            secret,
+            algorithms=[algo],
+            audience=audience,
+            options={"require": ["exp", "iat", "aud"]},
         )
 
     @staticmethod

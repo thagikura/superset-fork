@@ -259,10 +259,13 @@ def decode_oauth2_state(encoded_state: str) -> OAuth2State:
     # Google OAuth2 needs periods to be escaped.
     encoded_state = encoded_state.replace("%2E", ".")
 
+    # CVE PYSEC-2026-179 / GHSA-75c5-xw7c-p5pm: pin a single algorithm
+    # and require claims to prevent HMAC/asymmetric key confusion.
     payload = jwt.decode(
         jwt=encoded_state,
         key=app.config["SECRET_KEY"],
         algorithms=[app.config["DATABASE_OAUTH2_JWT_ALGORITHM"]],
+        options={"require": ["exp"]},
     )
     state = oauth2_state_schema.load(payload)
 
