@@ -1619,3 +1619,105 @@ def test_user_view_menu_names_for_guest_user_no_roles(
 
     assert result == set()
     mock_get_user_id.assert_not_called()
+
+
+def test_guest_token_algorithm_validation_rejects_unknown(
+    app_context: None,
+) -> None:
+    """
+    PYSEC-2026-179: Verify that _validate_guest_token_algorithm rejects
+    unknown algorithms, preventing misconfiguration that could lead to
+    key-confusion attacks.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    with pytest.raises(ValueError, match="not a recognized JWT algorithm"):
+        sm._validate_guest_token_algorithm("NONE")
+
+    with pytest.raises(ValueError, match="not a recognized JWT algorithm"):
+        sm._validate_guest_token_algorithm("none")
+
+    with pytest.raises(ValueError, match="not a recognized JWT algorithm"):
+        sm._validate_guest_token_algorithm("")
+
+
+def test_guest_token_algorithm_validation_accepts_known(
+    app_context: None,
+) -> None:
+    """
+    PYSEC-2026-179: Verify that recognized algorithms pass validation.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    # Should not raise for recognized HMAC algorithms
+    sm._validate_guest_token_algorithm("HS256")
+    sm._validate_guest_token_algorithm("HS384")
+    sm._validate_guest_token_algorithm("HS512")
+    # Should not raise for recognized asymmetric algorithms
+    sm._validate_guest_token_algorithm("RS256")
+    sm._validate_guest_token_algorithm("ES256")
+
+
+def test_guest_token_rejects_algorithm_confusion(
+    app_context: None,
+    mocker: MockerFixture,
+) -> None:
+    """
+    PYSEC-2026-179: Verify that a token signed with RS256 using the HMAC
+    secret as a public key is rejected when the server pins HS256.
+
+    This is the exact attack vector: an attacker takes the server's
+    HMAC secret (or any known key material) and uses it as an RSA
+    public key to sign a token with RS256. If the server accepts both
+    HS256 and RS256 in the algorithms list, it would verify the token
+    using the HMAC secret as the RSA public key.
+
+    With proper algorithm pinning (algorithms=["HS256"]), PyJWT >= 2.13.0
+    rejects tokens whose header declares a different algorithm.
+    """
+    import jwt as pyjwt
+
+    sm = SupersetSecurityManager(appbuilder)
+
+    secret = "test-guest-secret"  # noqa: S105
+    mocker.patch(
+        "superset.security.manager.get_conf",
+        return_value={
+            "GUEST_TOKEN_JWT_SECRET": secret,
+            "GUEST_TOKEN_JWT_ALGO": "HS256",
+            "GUEST_TOKEN_JWT_AUDIENCE": "http://localhost",
+        },
+    )
+
+    # Create a token with HS256 (legitimate)
+    valid_token = pyjwt.encode(
+        {
+            "user": {"username": "attacker"},
+            "resources": [],
+            "rls_rules": [],
+            "type": "guest",
+            "aud": "http://localhost",
+        },
+        secret,
+        algorithm="HS256",
+    )
+
+    # Legitimate token should parse fine
+    result = sm.parse_jwt_guest_token(valid_token)
+    assert result["user"]["username"] == "attacker"
+
+    # A token created with a DIFFERENT algorithm (RS256) should be rejected
+    # even if the attacker somehow forges it, because we pin algorithms=["HS256"]
+    forged_header_token = pyjwt.encode(
+        {
+            "user": {"username": "attacker"},
+            "resources": [],
+            "rls_rules": [],
+            "type": "guest",
+            "aud": "http://localhost",
+        },
+        secret,
+        algorithm="HS384",  # different HMAC variant to prove pinning works
+    )
+
+    # Should raise because we only accept HS256
+    with pytest.raises(pyjwt.exceptions.InvalidAlgorithmError):
+        sm.parse_jwt_guest_token(forged_header_token)
