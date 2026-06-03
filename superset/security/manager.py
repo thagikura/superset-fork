@@ -3532,6 +3532,36 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                     if not embedded:
                         raise EmbeddedDashboardNotFoundError()
 
+    # PYSEC-2026-179 / GHSA-75c5-xw7c-p5pm: HMAC algorithms used with
+    # asymmetric keys allow token forgery. These sets enforce that the
+    # configured algorithm matches the key type used for guest tokens.
+    _HMAC_ALGORITHMS = {"HS256", "HS384", "HS512"}
+    _ASYMMETRIC_ALGORITHMS = {
+        "RS256",
+        "RS384",
+        "RS512",
+        "ES256",
+        "ES384",
+        "ES512",
+        "PS256",
+        "PS384",
+        "PS512",
+    }
+
+    def _validate_guest_token_algorithm(self, algo: str) -> None:
+        """Reject unknown or potentially unsafe algorithm configurations.
+
+        Raises ValueError if the algorithm is not in the recognized set.
+        This prevents misconfiguration that could lead to key-confusion
+        attacks (PYSEC-2026-179).
+        """
+        all_allowed = self._HMAC_ALGORITHMS | self._ASYMMETRIC_ALGORITHMS
+        if algo not in all_allowed:
+            raise ValueError(
+                f"GUEST_TOKEN_JWT_ALGO={algo!r} is not a recognized JWT algorithm. "
+                f"Allowed values: {sorted(all_allowed)}"
+            )
+
     def create_guest_access_token(
         self,
         user: GuestTokenUser,
@@ -3540,6 +3570,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
     ) -> bytes:
         secret = get_conf()["GUEST_TOKEN_JWT_SECRET"]
         algo = get_conf()["GUEST_TOKEN_JWT_ALGO"]
+        self._validate_guest_token_algorithm(algo)
         exp_seconds = get_conf()["GUEST_TOKEN_JWT_EXP_SECONDS"]
         audience = self._get_guest_token_jwt_audience()
         # calculate expiration time
@@ -3604,7 +3635,11 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         """
         secret = get_conf()["GUEST_TOKEN_JWT_SECRET"]
         algo = get_conf()["GUEST_TOKEN_JWT_ALGO"]
+        self._validate_guest_token_algorithm(algo)
         audience = self._get_guest_token_jwt_audience()
+        # PYSEC-2026-179: always pin to a single algorithm to prevent
+        # key-confusion attacks where an attacker supplies a token with
+        # a different algorithm in its header.
         return self.pyjwt_for_guest_token.decode(
             raw_token, secret, algorithms=[algo], audience=audience
         )

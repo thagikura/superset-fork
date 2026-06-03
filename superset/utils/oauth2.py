@@ -259,6 +259,8 @@ def decode_oauth2_state(encoded_state: str) -> OAuth2State:
     # Google OAuth2 needs periods to be escaped.
     encoded_state = encoded_state.replace("%2E", ".")
 
+    # PYSEC-2026-179: pin to the single configured algorithm to prevent
+    # key-confusion attacks (HMAC secret used as asymmetric public key).
     payload = jwt.decode(
         jwt=encoded_state,
         key=app.config["SECRET_KEY"],
