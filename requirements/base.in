@@ -20,6 +20,12 @@
 urllib3>=2.6.3,<3.0.0
 # Security: CVE-2026-27199 - Windows device name handling in safe_join
 werkzeug>=3.1.6,<4.0.0
+# Security: CVE-2026-27205, GHSA-68rp-wp8r-4726 - Vary: Cookie header not set on session access
+flask>=3.1.3,<4.0.0
+# Required for Flask 3.x compatibility (flask-babel 3.x uses removed flask.helpers.locked_cached_property)
+flask-babel>=4.0.0,<5.0.0
+# Required for Flask 3.x compatibility (flask-sqlalchemy 2.x uses removed flask._app_ctx_stack)
+flask-sqlalchemy>=3.0.3,<4.0.0
 # Security: CVE-2025-68146 - TOCTOU symlink vulnerability
 filelock>=3.20.3,<4.0.0
 # Security: decompression bomb fix (required by aiohttp 3.13.3)

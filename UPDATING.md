@@ -24,6 +24,20 @@ assists people when migrating to a new version.
 
 ## Next
 
+### Flask upgraded from 2.3.3 to 3.1.3 (BREAKING)
+
+Flask has been upgraded to 3.1.3 to address CVE-2026-27205 / GHSA-68rp-wp8r-4726.
+This is a major version bump (2.x → 3.x) that also required upgrading
+Flask-SQLAlchemy (2.5.1 → 3.0.3) and Flask-Babel (3.1.0 → 4.0.0).
+
+**Impact on downstream code / plugins:**
+
+- `from flask import escape` has been removed. Use `from markupsafe import escape`.
+- `from flask_sqlalchemy import BaseQuery` has been removed. Use
+  `from sqlalchemy.orm.query import Query` (or alias it as `BaseQuery`).
+- Flask-Babel 4.0.0 drops `flask.helpers.locked_cached_property`. No action needed
+  unless a plugin imported from `flask_babel` internals that relied on that symbol.
+
 ### YDB now uses a native sqlglot dialect
 
 YDB SQL parsing now relies on the dedicated [`ydb-sqlglot-plugin`](https://pypi.org/project/ydb-sqlglot-plugin/) dialect, which registers itself with sqlglot automatically. YDB users must install this plugin (e.g., via `pip install "apache-superset[ydb]"`) to avoid a `ValueError` when Superset parses YDB queries.
