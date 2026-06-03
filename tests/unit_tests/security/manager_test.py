@@ -1636,6 +1636,10 @@ def test_guest_token_rejects_algorithm_confusion(
     PyJWT >=2.13.0 rejects this because it validates that HMAC algorithms use
     symmetric key types.
     """
+    import base64
+    import hashlib
+    import hmac
+
     from cryptography.hazmat.primitives.asymmetric import rsa
     from cryptography.hazmat.primitives.serialization import (
         Encoding,
@@ -1671,29 +1675,30 @@ def test_guest_token_rejects_algorithm_confusion(
         return_value="http://localhost",
     )
 
-    # Attacker forges a token using the public key bytes as HMAC secret
+    # Forge a token at the raw HMAC level (bypassing PyJWT's encode-time
+    # protection) to simulate what an attacker with an older library produces.
+    def b64url(data: bytes) -> str:
+        return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
     now = time.time()
-    forged_claims = {
-        "user": {"username": "attacker"},
-        "resources": [{"type": "dashboard", "id": "abc"}],
-        "rls_rules": [],
-        "iat": now,
-        "exp": now + 300,
-        "aud": "http://localhost",
-        "type": "guest",
-    }
+    header = b64url(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
+    payload = b64url(
+        json.dumps(
+            {
+                "user": {"username": "attacker"},
+                "resources": [{"type": "dashboard", "id": "abc"}],
+                "rls_rules": [],
+                "iat": now,
+                "exp": now + 300,
+                "aud": "http://localhost",
+                "type": "guest",
+            }
+        ).encode()
+    )
+    msg = f"{header}.{payload}".encode()
+    sig = hmac.new(public_key_pem, msg, hashlib.sha256).digest()
+    forged_token = f"{header}.{payload}.{b64url(sig)}"
 
-    # PyJWT >=2.13.0 should refuse to encode with a PEM key as HS256 secret,
-    # but we craft the token at a lower level to simulate what an attacker
-    # with an older library would produce.
-    try:
-        forged_token = pyjwt.encode(
-            forged_claims, public_key_pem, algorithm="HS256"
-        )
-    except Exception:
-        # PyJWT 2.13.0+ may reject this encode outright — test passes
-        return
-
-    # The decode must reject the forged token
-    with pytest.raises(Exception):  # noqa: B017
+    # PyJWT 2.13.0 must reject decode when key is asymmetric PEM
+    with pytest.raises(pyjwt.exceptions.InvalidKeyError):
         sm.parse_jwt_guest_token(forged_token)
