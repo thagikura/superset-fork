@@ -16,17 +16,18 @@
 # under the License.
 import copy
 import decimal
+import json
 import logging
+import math
 import uuid
 from datetime import date, datetime, time, timedelta
+from json import JSONDecodeError
 from typing import Any, Callable, Dict, Optional, Union
 
 import numpy as np
 import pandas as pd
-import simplejson
 from flask_babel.speaklater import LazyString
 from jsonpath_ng import parse
-from simplejson import JSONDecodeError
 
 from superset.constants import PASSWORD_MASK
 from superset.utils.dates import datetime_to_epoch, EPOCH
@@ -35,7 +36,7 @@ logging.getLogger("MARKDOWN").setLevel(logging.INFO)
 logger = logging.getLogger(__name__)
 
 
-class DashboardEncoder(simplejson.JSONEncoder):
+class DashboardEncoder(json.JSONEncoder):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.sort_keys = True
@@ -49,7 +50,7 @@ class DashboardEncoder(simplejson.JSONEncoder):
         except Exception:  # pylint: disable=broad-except
             if isinstance(o, datetime):
                 return {"__datetime__": o.replace(microsecond=0).isoformat()}
-            return simplejson.JSONEncoder(sort_keys=True).default(o)
+            return json.JSONEncoder(sort_keys=True).default(o)
 
 
 def format_timedelta(time_delta: timedelta) -> str:
@@ -184,6 +185,17 @@ def validate_json(obj: Union[bytes, bytearray, str]) -> None:
             raise
 
 
+def _sanitize_nan(obj: Any) -> Any:
+    """Replace NaN/Inf float values with None to match simplejson's ignore_nan."""
+    if isinstance(obj, float) and (math.isnan(obj) or math.isinf(obj)):
+        return None
+    if isinstance(obj, dict):
+        return {k: _sanitize_nan(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return type(obj)(_sanitize_nan(v) for v in obj)
+    return obj
+
+
 def dumps(  # pylint: disable=too-many-arguments
     obj: Any,
     default: Optional[Callable[[Any], Any]] = json_iso_dttm_ser,
@@ -192,8 +204,8 @@ def dumps(  # pylint: disable=too-many-arguments
     sort_keys: bool = False,
     indent: Union[str, int, None] = None,
     separators: Union[tuple[str, str], None] = None,
-    cls: Union[type[simplejson.JSONEncoder], None] = None,
-    encoding: Optional[str] = "utf-8",
+    cls: Union[type[json.JSONEncoder], None] = None,
+    encoding: Optional[str] = "utf-8",  # kept for API compat; unused by stdlib json
 ) -> str:
     """
     Dumps object to compatible JSON format
@@ -201,31 +213,35 @@ def dumps(  # pylint: disable=too-many-arguments
     :param obj: The serializable object
     :param default: function that should return a serializable version of obj
     :param allow_nan: when set to True NaN values will be serialized
-    :param ignore_nan: when set to True nan values will be ignored
+    :param ignore_nan: when set to True nan values will be replaced with null
     :param sort_keys: when set to True keys will be sorted
     :param indent: when set elements and object members will be pretty-printed
     :param separators: when specified dumps will use (item_separator, key_separator)
     :param cls: custom `JSONEncoder` subclass
+    :param encoding: kept for backward API compatibility; unused by stdlib json
     :returns: String object in the JSON compatible form
     """
+    if ignore_nan:
+        obj = _sanitize_nan(obj)
 
-    results_string = ""
-    dumps_kwargs: Dict[str, Any] = {
-        "default": default,
-        "allow_nan": allow_nan,
-        "ignore_nan": ignore_nan,
-        "sort_keys": sort_keys,
-        "indent": indent,
-        "separators": separators,
-        "cls": cls,
-        "encoding": encoding,
-    }
-    try:
-        results_string = simplejson.dumps(obj, **dumps_kwargs)
-    except UnicodeDecodeError:
-        dumps_kwargs["encoding"] = None
-        results_string = simplejson.dumps(obj, **dumps_kwargs)
-    return results_string
+    return json.dumps(
+        obj,
+        default=default,
+        allow_nan=allow_nan,
+        sort_keys=sort_keys,
+        indent=indent,
+        separators=separators,
+        cls=cls,
+    )
+
+
+def _reject_nan(constant: str) -> None:
+    """Raise on NaN/Infinity tokens to match simplejson's allow_nan=False."""
+    raise JSONDecodeError(
+        f"Expecting value",
+        constant,
+        0,
+    )
 
 
 def loads(
@@ -238,17 +254,20 @@ def loads(
     deserializable instance to a Python object.
 
     :param obj: The deserializable object
-    :param encoding: determines the encoding used to interpret the obj
+    :param encoding: kept for backward API compatibility; bytes are decoded
+        using the specified encoding before parsing
     :param allow_nan: if True it will allow the parser to accept nan values
     :param object_hook: function that will be called to decode objects values
     :returns: A Python object deserialized from string
     """
-    return simplejson.loads(
-        obj,
-        encoding=encoding,
-        allow_nan=allow_nan,
-        object_hook=object_hook,
-    )
+    if isinstance(obj, (bytes, bytearray)) and encoding:
+        obj = obj.decode(encoding)
+
+    kwargs: Dict[str, Any] = {"object_hook": object_hook}
+    if not allow_nan:
+        kwargs["parse_constant"] = _reject_nan
+
+    return json.loads(obj, **kwargs)
 
 
 def redact_sensitive(

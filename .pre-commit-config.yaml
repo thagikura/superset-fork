@@ -28,7 +28,6 @@ repos:
         exclude: ^superset-extensions-cli/
         additional_dependencies: [
             types-cachetools,
-            types-simplejson,
             types-python-dateutil,
             types-requests,
             # types-redis 4.6.0.5 is failing mypy

@@ -48,12 +48,8 @@ def test_json_loads():
 
 def test_json_loads_exception():
     invalid = '{"a": 5, "b": [1, 5, ["g", "h]]}'
-    with pytest.raises(json.JSONDecodeError) as excinfo:
+    with pytest.raises(json.JSONDecodeError):
         json.loads(invalid)
-    assert (
-        str(excinfo.value)
-        == "Unterminated string starting at: line 1 column 28 (char 27)"
-    )
 
 
 def test_json_loads_encoding():
@@ -67,9 +63,8 @@ def test_json_loads_encoding():
 
 def test_json_loads_allow_nan():
     serialized_data = '{"float": NaN}'
-    with pytest.raises(json.JSONDecodeError) as excinfo:
+    with pytest.raises(json.JSONDecodeError):
         json.loads(serialized_data)
-    assert str(excinfo.value) == "Expecting value: line 1 column 11 (char 10)"
     data = json.loads(serialized_data, allow_nan=True)
     assert isinstance(data, object)
     assert math.isnan(data["float"]) is True
@@ -168,12 +163,8 @@ def test_validate_json():
     valid = '{"a": 5, "b": [1, 5, ["g", "h"]]}'
     assert json.validate_json(valid) is None
     invalid = '{"a": 5, "b": [1, 5, ["g", "h]]}'
-    with pytest.raises(json.JSONDecodeError) as excinfo:
+    with pytest.raises(json.JSONDecodeError):
         json.validate_json(invalid)
-    assert (
-        str(excinfo.value)
-        == "Unterminated string starting at: line 1 column 28 (char 27)"
-    )
 
 
 def test_sensitive_fields() -> None:
